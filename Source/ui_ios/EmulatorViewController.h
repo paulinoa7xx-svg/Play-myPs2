@@ -12,6 +12,11 @@
 @property(nonatomic, strong) id connectObserver;
 @property(nonatomic, strong) id disconnectObserver;
 @property(nonatomic, strong) id currentObserver;
+@property(nonatomic, strong) id screenConnectObserver;
+@property(nonatomic, strong) id screenDisconnectObserver;
+@property(nonatomic, strong) UIWindow* externalWindow;
+@property(nonatomic, strong) UIView* tvRenderView;
+@property(nonatomic, strong) UIView* tvStatusView;
 
 @property VirtualPadView* virtualPadView;
 @property NSString* bootablePath;

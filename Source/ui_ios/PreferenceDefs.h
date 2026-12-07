@@ -7,6 +7,7 @@
 #define PREFERENCE_UI_VIRTUALPAD_HAPTICFEEDBACK "ui.virtualpad.hapticfeedback"
 
 #define PREFERENCE_AUDIO_ENABLEOUTPUT "audio.enableoutput"
+#define PREFERENCE_TV_MODE "ui.tvmode"
 
 #define PREFERENCE_VIDEO_GS_HANDLER "video.gshandler"
 

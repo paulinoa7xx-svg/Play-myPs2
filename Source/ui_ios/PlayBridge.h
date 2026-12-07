@@ -17,6 +17,7 @@ typedef NS_ENUM(NSInteger, PlaySetting) {
 	PlaySettingWidescreen,
 	PlaySettingForceBilinear,
 	PlaySettingAltServerJit,
+	PlaySettingTvMode,
 };
 
 typedef NS_ENUM(NSInteger, PlayPauseAction) {

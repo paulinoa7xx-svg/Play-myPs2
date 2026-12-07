@@ -181,7 +181,7 @@ target_link_libraries(Play ${COREGRAPHICS_LIBRARY})
 target_link_libraries(Play ${GAMECONTROLLER_LIBRARY})
 target_link_libraries(Play ${QUARTZCORE_LIBRARY})
 target_link_libraries(Play ${IMAGEIO_LIBRARY})
-target_link_libraries(Play ${UI_IOS_PROJECT_LIBS} "-ObjC -lsqlite3 -framework OpenAL")
+target_link_libraries(Play ${UI_IOS_PROJECT_LIBS} "-ObjC -lsqlite3 -framework OpenAL -framework AVFoundation")
 
 target_compile_definitions(Play PRIVATE ${UI_IOS_DEFINITIONS_LIST})
 

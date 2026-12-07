@@ -56,6 +56,7 @@ struct SettingsView: View {
 	@BridgeBool(.virtualPadHaptics) private var padHaptics
 	@BridgeBool(.showFps) private var showFps
 	@BridgeBool(.altServerJit) private var altServerJit
+	@BridgeBool(.tvMode) private var tvMode
 
 	var body: some View {
 		NavigationStack {
@@ -79,6 +80,14 @@ struct SettingsView: View {
 					Text("Vídeo")
 				} footer: {
 					Text("Resoluções altas deixam a imagem mais nítida, mas pesam no aparelho. Comece em 2x.")
+				}
+
+				Section {
+					Toggle("Modo TV", isOn: $tvMode)
+				} header: {
+					Text("TV")
+				} footer: {
+					Text("Com a TV ligada pelo hub USB-C/HDMI ou AirPlay, o jogo ocupa a TV em tela cheia e o iPhone vira controle. Dá para conectar no meio do jogo. Ative o \"Modo jogo\" da sua TV para reduzir o atraso.")
 				}
 
 				Section("Áudio") {

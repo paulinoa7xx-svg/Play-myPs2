@@ -49,6 +49,8 @@ static const char* KeyForSetting(PlaySetting setting)
 		return PREF_CGSH_OPENGL_FORCEBILINEARTEXTURES;
 	case PlaySettingAltServerJit:
 		return PREFERENCE_ALTSTORE_JIT_ENABLED;
+	case PlaySettingTvMode:
+		return PREFERENCE_TV_MODE;
 	}
 	return "";
 }

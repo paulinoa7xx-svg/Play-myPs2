@@ -1,4 +1,5 @@
 #include "PathUtils.h"
+#import <QuartzCore/CAMetalLayer.h>
 #import "EmulatorViewController.h"
 #import "SaveStateViewController.h"
 #import "SettingsViewController.h"
@@ -38,6 +39,7 @@ CPS2VM::NewFrameEvent::Connection g_newFrameConnection;
 	CAppConfig::GetInstance().RegisterPreferenceInteger(PREFERENCE_UI_VIRTUALPADOPACITY, 100);
 	CAppConfig::GetInstance().RegisterPreferenceBoolean(PREFERENCE_UI_HIDEVIRTUALPAD_CONTROLLER_CONNECTED, true);
 	CAppConfig::GetInstance().RegisterPreferenceBoolean(PREFERENCE_UI_VIRTUALPAD_HAPTICFEEDBACK, true);
+	CAppConfig::GetInstance().RegisterPreferenceBoolean(PREFERENCE_TV_MODE, true);
 }
 
 - (void)viewDidLoad
@@ -92,20 +94,30 @@ CPS2VM::NewFrameEvent::Connection g_newFrameConnection;
 	g_virtualMachine = new CPS2VM();
 	g_virtualMachine->Initialize();
 
-	auto gsHandlerId = CAppConfig::GetInstance().GetPreferenceInteger(PREFERENCE_VIDEO_GS_HANDLER);
-	switch(gsHandlerId)
-	{
-	default:
-		[[fallthrough]];
-	case PREFERENCE_VALUE_VIDEO_GS_HANDLER_OPENGL:
-		g_virtualMachine->CreateGSHandler(CGSH_OpenGLiOS::GetFactoryFunction((CAEAGLLayer*)self.view.layer));
-		break;
-#ifdef HAS_GSH_VULKAN
-	case PREFERENCE_VALUE_VIDEO_GS_HANDLER_VULKAN:
-		g_virtualMachine->CreateGSHandler(CGSH_VulkaniOS::GetFactoryFunction((CAMetalLayer*)self.view.layer));
-		break;
-#endif
-	}
+	// Keep the screen awake and the system gestures out of the way while playing.
+	[UIApplication sharedApplication].idleTimerDisabled = YES;
+	[self setNeedsUpdateOfHomeIndicatorAutoHidden];
+	[self setNeedsUpdateOfScreenEdgesDeferringSystemGestures];
+
+	// TV mode: if a display is plugged in (USB-C hub / HDMI, AirPlay), the game is drawn there.
+	[self attachExternalScreen:[self externalScreen]];
+	[self createGSHandler];
+	__weak EmulatorViewController* weakSelfForScreens = self;
+	self.screenConnectObserver = [[NSNotificationCenter defaultCenter] addObserverForName:UIScreenDidConnectNotification
+	                                                                               object:nil
+	                                                                                queue:[NSOperationQueue mainQueue]
+	                                                                           usingBlock:^(NSNotification* note) {
+		                                                                         [weakSelfForScreens moveGameToScreen:note.object];
+	                                                                           }];
+	self.screenDisconnectObserver = [[NSNotificationCenter defaultCenter] addObserverForName:UIScreenDidDisconnectNotification
+	                                                                                  object:nil
+	                                                                                   queue:[NSOperationQueue mainQueue]
+	                                                                              usingBlock:^(NSNotification* note) {
+		                                                                            if(note.object == weakSelfForScreens.externalWindow.screen)
+		                                                                            {
+			                                                                            [weakSelfForScreens moveGameToScreen:nil];
+		                                                                            }
+	                                                                              }];
 
 	self.connectObserver = [[NSNotificationCenter defaultCenter] addObserverForName:GCControllerDidConnectNotification
 	                                                                         object:nil
@@ -157,6 +169,10 @@ CPS2VM::NewFrameEvent::Connection g_newFrameConnection;
 
 	[PlayBridge setEmulatorRunning:YES];
 	[self bootGame];
+	if([NSProcessInfo processInfo].lowPowerModeEnabled)
+	{
+		[self showBanner:@"Modo Pouca Energia ligado: o jogo pode ficar lento"];
+	}
 }
 
 - (void)bootGame
@@ -184,6 +200,9 @@ CPS2VM::NewFrameEvent::Connection g_newFrameConnection;
 	// The pause menu is presented over this controller: keep the game alive while it is up.
 	if(self.presentedViewController) return;
 	[PlayBridge setEmulatorRunning:NO];
+	[UIApplication sharedApplication].idleTimerDisabled = NO;
+	[[NSNotificationCenter defaultCenter] removeObserver:self.screenConnectObserver];
+	[[NSNotificationCenter defaultCenter] removeObserver:self.screenDisconnectObserver];
 	[[NSNotificationCenter defaultCenter] removeObserver:self.connectObserver];
 	[[NSNotificationCenter defaultCenter] removeObserver:self.currentObserver];
 	[[NSNotificationCenter defaultCenter] removeObserver:self.disconnectObserver];
@@ -194,6 +213,7 @@ CPS2VM::NewFrameEvent::Connection g_newFrameConnection;
 	g_virtualMachine->Destroy();
 	delete g_virtualMachine;
 	g_virtualMachine = nullptr;
+	[self attachExternalScreen:nil];
 	g_gsNewFrameConnection.reset();
 #ifdef PROFILE
 	g_newFrameConnection.reset();
@@ -631,6 +651,157 @@ CPS2VM::NewFrameEvent::Connection g_newFrameConnection;
 	}
 
 	[self presentViewController:alert animated:YES completion:nil];
+}
+
+#pragma mark - TV mode (external display)
+
+- (UIScreen*)externalScreen
+{
+	if(!CAppConfig::GetInstance().GetPreferenceBoolean(PREFERENCE_TV_MODE)) return nil;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+	for(UIScreen* screen in [UIScreen screens])
+	{
+		if(screen != [UIScreen mainScreen]) return screen;
+	}
+#pragma clang diagnostic pop
+	return nil;
+}
+
+- (CALayer*)renderLayer
+{
+	return self.tvRenderView ? self.tvRenderView.layer : self.view.layer;
+}
+
+- (void)createGSHandler
+{
+	CALayer* layer = [self renderLayer];
+	auto gsHandlerId = CAppConfig::GetInstance().GetPreferenceInteger(PREFERENCE_VIDEO_GS_HANDLER);
+	switch(gsHandlerId)
+	{
+	default:
+		[[fallthrough]];
+	case PREFERENCE_VALUE_VIDEO_GS_HANDLER_OPENGL:
+		g_virtualMachine->CreateGSHandler(CGSH_OpenGLiOS::GetFactoryFunction((CAEAGLLayer*)layer));
+		break;
+#ifdef HAS_GSH_VULKAN
+	case PREFERENCE_VALUE_VIDEO_GS_HANDLER_VULKAN:
+		g_virtualMachine->CreateGSHandler(CGSH_VulkaniOS::GetFactoryFunction((CAMetalLayer*)layer));
+		break;
+#endif
+	}
+}
+
+// Builds (screen != nil) or removes (screen == nil) the full-screen game window on the TV.
+- (void)attachExternalScreen:(UIScreen*)screen
+{
+	if(self.externalWindow)
+	{
+		self.externalWindow.hidden = YES;
+		self.externalWindow = nil;
+		self.tvRenderView = nil;
+	}
+	[self.tvStatusView removeFromSuperview];
+	self.tvStatusView = nil;
+	if(!screen) return;
+
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+	// Native resolution and refresh rate of the TV, with no extra black border.
+	if(screen.preferredMode) screen.currentMode = screen.preferredMode;
+	screen.overscanCompensation = UIScreenOverscanCompensationNone;
+	UIWindow* window = [[UIWindow alloc] initWithFrame:screen.bounds];
+	window.screen = screen;
+#pragma clang diagnostic pop
+	UIViewController* root = [[UIViewController alloc] init];
+	root.view.backgroundColor = [UIColor blackColor];
+	window.rootViewController = root;
+
+	RenderView* renderView = [[RenderView alloc] initWithFrame:root.view.bounds];
+	renderView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+	renderView.contentScaleFactor = screen.scale;
+	renderView.backgroundColor = [UIColor blackColor];
+	[root.view addSubview:renderView];
+	window.hidden = NO;
+	[window layoutIfNeeded];
+	if([renderView.layer isKindOfClass:[CAMetalLayer class]])
+	{
+		CGSize size = renderView.bounds.size;
+		((CAMetalLayer*)renderView.layer).drawableSize = CGSizeMake(size.width * screen.scale, size.height * screen.scale);
+	}
+
+	self.externalWindow = window;
+	self.tvRenderView = renderView;
+
+	// On the phone: a calm status card; the touch pad (if shown) turns the phone into the controller.
+	UILabel* label = [[UILabel alloc] init];
+	label.text = @"📺  Jogando na TV\nO iPhone virou controle. Botão Xbox ou ☰ abre o menu.";
+	label.numberOfLines = 0;
+	label.textAlignment = NSTextAlignmentCenter;
+	label.textColor = [UIColor colorWithWhite:1 alpha:0.7];
+	label.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+	label.translatesAutoresizingMaskIntoConstraints = NO;
+	[self.view addSubview:label];
+	[self.view sendSubviewToBack:label];
+	[[label.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor] setActive:YES];
+	[[label.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:16] setActive:YES];
+	[[label.widthAnchor constraintLessThanOrEqualToAnchor:self.view.widthAnchor multiplier:0.8] setActive:YES];
+	self.tvStatusView = label;
+}
+
+// Moves a running game between the iPhone and the TV without losing progress:
+// the GS state is saved, the renderer is rebuilt on the new screen, then the state is restored.
+- (void)moveGameToScreen:(UIScreen*)screen
+{
+	if(!g_virtualMachine) return;
+	if(screen && !CAppConfig::GetInstance().GetPreferenceBoolean(PREFERENCE_TV_MODE)) return;
+	if(screen == self.externalWindow.screen) return;
+
+	auto swapPath = Framework::PathUtils::GetCachePath() / "nimbus_screen_swap.st";
+	g_virtualMachine->Pause();
+	bool saved = false;
+	try
+	{
+		saved = g_virtualMachine->SaveState(swapPath).get();
+	}
+	catch(...)
+	{
+		saved = false;
+	}
+	g_gsNewFrameConnection.reset();
+	g_virtualMachine->DestroyGSHandler();
+	[self attachExternalScreen:screen];
+	[self createGSHandler];
+	if(saved)
+	{
+		try
+		{
+			g_virtualMachine->LoadState(swapPath).get();
+		}
+		catch(...)
+		{
+		}
+	}
+	if(auto gsHandler = g_virtualMachine->GetGSHandler())
+	{
+		gsHandler->NotifyPreferencesChanged();
+	}
+	[self updateOnScreenWidgets];
+	if(!self.presentedViewController)
+	{
+		g_virtualMachine->Resume();
+	}
+	[self showBanner:screen ? @"Modo TV ligado" : @"Voltando para a tela do iPhone"];
+}
+
+- (BOOL)prefersHomeIndicatorAutoHidden
+{
+	return YES;
+}
+
+- (UIRectEdge)preferredScreenEdgesDeferringSystemGestures
+{
+	return UIRectEdgeAll;
 }
 
 - (BOOL)prefersStatusBarHidden

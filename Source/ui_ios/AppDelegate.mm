@@ -1,4 +1,5 @@
 #import "AppDelegate.h"
+#import <AVFoundation/AVFoundation.h>
 #import "EmulatorViewController.h"
 #include "../gs/GSH_OpenGL/GSH_OpenGL.h"
 #include "DebuggerSimulator.h"
@@ -13,6 +14,14 @@
 {
 	[EmulatorViewController registerPreferences];
 	CGSH_OpenGL::RegisterPreferences();
+
+	// Low-latency audio: playback category (follows HDMI/AirPlay to the TV), the core's
+	// 44.1 kHz rate to avoid resampling, and a small hardware buffer (~5 ms).
+	AVAudioSession* session = [AVAudioSession sharedInstance];
+	[session setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeDefault options:AVAudioSessionCategoryOptionMixWithOthers error:nil];
+	[session setPreferredSampleRate:44100 error:nil];
+	[session setPreferredIOBufferDuration:0.005 error:nil];
+	[session setActive:YES error:nil];
 
 	// The library and menus are SwiftUI (Nimbus/*.swift); the game screen stays in the storyboard.
 	Class bootstrap = NSClassFromString(@"NimbusBootstrap");
