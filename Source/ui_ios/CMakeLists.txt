@@ -100,6 +100,7 @@ set(OSX_SOURCES
 	EmulatorViewController.mm
 	GSH_OpenGLiOS.cpp
 	main.mm
+	PlayBridge.mm
 	PreferenceDefs.h
 	RenderView.mm
 	SaveStateViewController.m
@@ -111,7 +112,23 @@ set(OSX_SOURCES
 	VirtualPadView.mm
 )
 
+set(NIMBUS_SWIFT_SOURCES
+	Nimbus/ControllerManager.swift
+	Nimbus/ControllersView.swift
+	Nimbus/GameCard.swift
+	Nimbus/GameDetailView.swift
+	Nimbus/LibraryStore.swift
+	Nimbus/LibraryView.swift
+	Nimbus/NimbusBootstrap.swift
+	Nimbus/PauseMenuView.swift
+	Nimbus/SettingsView.swift
+	Nimbus/Theme.swift
+)
+list(APPEND OSX_SOURCES ${NIMBUS_SWIFT_SOURCES})
+
 set(OSX_HEADERS
+	PlayBridge.h
+	Nimbus/Nimbus-Bridging-Header.h
 	AltServerJitService.h
 	AppDelegate.h
 	BackgroundLayer.h
@@ -176,7 +193,7 @@ set_target_properties(
 	Play
 	PROPERTIES
 		MACOSX_BUNDLE_INFO_STRING "${PROJECT_NAME}"
-		MACOSX_BUNDLE_GUI_IDENTIFIER "com.virtualapplications.play"
+		MACOSX_BUNDLE_GUI_IDENTIFIER "app.nimbus.emulator"
 		MACOSX_BUNDLE_LONG_VERSION_STRING "${PROJECT_NAME} Version ${PROJECT_Version}"
 		MACOSX_BUNDLE_BUNDLE_NAME ${PROJECT_NAME}
 		MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_Version}"
@@ -184,6 +201,11 @@ set_target_properties(
 		MACOSX_BUNDLE_COPYRIGHT "© Virtual Applications, 2017"
 		MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/Info.plist.in"
 		XCODE_ATTRIBUTE_TARGETED_DEVICE_FAMILY "1,2"
+		XCODE_ATTRIBUTE_IPHONEOS_DEPLOYMENT_TARGET "16.0"
+		XCODE_ATTRIBUTE_SWIFT_VERSION "5.0"
+		XCODE_ATTRIBUTE_SWIFT_OBJC_BRIDGING_HEADER "${CMAKE_CURRENT_SOURCE_DIR}/Nimbus/Nimbus-Bridging-Header.h"
+		XCODE_ATTRIBUTE_CLANG_ENABLE_MODULES "YES"
+		XCODE_ATTRIBUTE_LD_RUNPATH_SEARCH_PATHS "@executable_path/Frameworks"
 		RESOURCE "${OSX_RES}"
 )
 

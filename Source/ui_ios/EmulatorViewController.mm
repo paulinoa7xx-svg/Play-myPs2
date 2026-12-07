@@ -3,6 +3,7 @@
 #import "SaveStateViewController.h"
 #import "SettingsViewController.h"
 #import "RenderView.h"
+#import "PlayBridge.h"
 #include "../PS2VM.h"
 #include "../PS2VM_Preferences.h"
 #include "AppConfig.h"
@@ -55,6 +56,18 @@ CPS2VM::NewFrameEvent::Connection g_newFrameConnection;
 		                                            [self appBecameActive];
 	                                              }];
 
+	// Turn the storyboard's plain "Menu" button into a discreet floating pill.
+	for(UIView* subview in self.view.subviews)
+	{
+		if(![subview isKindOfClass:[UIButton class]]) continue;
+		UIButton* button = (UIButton*)subview;
+		[button setTitle:@"☰" forState:UIControlStateNormal];
+		[button setTitleColor:[UIColor colorWithWhite:1 alpha:0.85] forState:UIControlStateNormal];
+		button.backgroundColor = [UIColor colorWithWhite:0 alpha:0.35];
+		button.layer.cornerRadius = 10;
+		button.accessibilityLabel = @"Menu";
+	}
+
 	self.iCadeReader = [[iCadeReaderView alloc] init];
 	[self.view addSubview:self.iCadeReader];
 	self.iCadeReader.delegate = self;
@@ -98,31 +111,56 @@ CPS2VM::NewFrameEvent::Connection g_newFrameConnection;
 	                                                                         object:nil
 	                                                                          queue:[NSOperationQueue mainQueue]
 	                                                                     usingBlock:^(NSNotification* note) {
-		                                                                   if([[GCController controllers] count] == 1)
-		                                                                   {
-			                                                                   [self toggleHardwareController:YES];
-		                                                                   }
+		                                                                   // Switch to the controller that just connected, even mid-game.
+		                                                                   [self toggleHardwareController:NO];
+		                                                                   [self toggleHardwareController:YES];
+		                                                                   [self showBanner:@"Controle conectado"];
 	                                                                     }];
 	self.disconnectObserver = [[NSNotificationCenter defaultCenter] addObserverForName:GCControllerDidDisconnectNotification
 	                                                                            object:nil
 	                                                                             queue:[NSOperationQueue mainQueue]
 	                                                                        usingBlock:^(NSNotification* note) {
-		                                                                      if(![[GCController controllers] count])
+		                                                                      [self toggleHardwareController:NO];
+		                                                                      if([[GCController controllers] count])
 		                                                                      {
-			                                                                      [self toggleHardwareController:NO];
+			                                                                      [self toggleHardwareController:YES];
+		                                                                      }
+		                                                                      else
+		                                                                      {
+			                                                                      [self showBanner:@"Controle desconectado"];
 		                                                                      }
 	                                                                        }];
+
+	if(@available(iOS 14.0, *))
+	{
+		self.currentObserver = [[NSNotificationCenter defaultCenter] addObserverForName:GCControllerDidBecomeCurrentNotification
+		                                                                         object:nil
+		                                                                          queue:[NSOperationQueue mainQueue]
+		                                                                     usingBlock:^(NSNotification* note) {
+			                                                                   if(note.object != self.gController)
+			                                                                   {
+				                                                                   [self toggleHardwareController:NO];
+				                                                                   [self toggleHardwareController:YES];
+			                                                                   }
+		                                                                     }];
+	}
+
+	g_virtualMachine->CreatePadHandler(CPH_Generic::GetFactoryFunction());
 
 	if([[GCController controllers] count])
 	{
 		[self toggleHardwareController:YES];
 	}
 
-	g_virtualMachine->CreatePadHandler(CPH_Generic::GetFactoryFunction());
-
 	[self setupSoundHandler];
 	[self updateOnScreenWidgets];
 
+	[PlayBridge setEmulatorRunning:YES];
+	[self bootGame];
+}
+
+- (void)bootGame
+{
 	g_virtualMachine->Pause();
 	g_virtualMachine->Reset();
 
@@ -143,7 +181,11 @@ CPS2VM::NewFrameEvent::Connection g_newFrameConnection;
 
 - (void)viewDidDisappear:(BOOL)animated
 {
+	// The pause menu is presented over this controller: keep the game alive while it is up.
+	if(self.presentedViewController) return;
+	[PlayBridge setEmulatorRunning:NO];
 	[[NSNotificationCenter defaultCenter] removeObserver:self.connectObserver];
+	[[NSNotificationCenter defaultCenter] removeObserver:self.currentObserver];
 	[[NSNotificationCenter defaultCenter] removeObserver:self.disconnectObserver];
 	[self toggleHardwareController:NO];
 
@@ -168,7 +210,7 @@ CPS2VM::NewFrameEvent::Connection g_newFrameConnection;
 
 - (void)appBecameActive
 {
-	if(g_virtualMachine)
+	if(g_virtualMachine && !self.presentedViewController)
 	{
 		g_virtualMachine->Resume();
 	}
@@ -178,7 +220,39 @@ CPS2VM::NewFrameEvent::Connection g_newFrameConnection;
 {
 	if(useHardware)
 	{
-		self.gController = [GCController controllers][0];
+		GCController* chosen = nil;
+		if(@available(iOS 14.0, *))
+		{
+			if(GCController.current.extendedGamepad) chosen = GCController.current;
+		}
+		if(!chosen)
+		{
+			for(GCController* controller in [GCController controllers])
+			{
+				if(controller.extendedGamepad)
+				{
+					chosen = controller;
+					break;
+				}
+			}
+		}
+		self.gController = chosen;
+		if(@available(iOS 14.0, *))
+		{
+			// Xbox / PS / Home button opens the pause menu instead of the system overlay.
+			GCControllerButtonInput* homeButton = self.gController.extendedGamepad.buttonHome;
+			if(homeButton)
+			{
+				homeButton.preferredSystemGestureState = GCSystemGestureStateDisabled;
+				__weak EmulatorViewController* weakSelf = self;
+				homeButton.pressedChangedHandler = ^(GCControllerButtonInput*, float, BOOL pressed) {
+				  if(pressed && !weakSelf.presentedViewController)
+				  {
+					  [weakSelf onPauseButtonClick:nil];
+				  }
+				};
+			}
+		}
 		if(self.gController.extendedGamepad)
 		{
 			self.gController.extendedGamepad.valueChangedHandler =
@@ -246,6 +320,10 @@ CPS2VM::NewFrameEvent::Connection g_newFrameConnection;
 			if(self.gController.extendedGamepad)
 			{
 				self.gController.extendedGamepad.valueChangedHandler = nil;
+				if(@available(iOS 14.0, *))
+				{
+					self.gController.extendedGamepad.buttonHome.pressedChangedHandler = nil;
+				}
 			}
 		}
 		self.gController = nil;
@@ -376,6 +454,121 @@ CPS2VM::NewFrameEvent::Connection g_newFrameConnection;
 
 - (IBAction)onPauseButtonClick:(id)sender
 {
+	if(self.presentedViewController) return;
+	PlayPauseMenuFactory factory = PlayBridge.pauseMenuFactory;
+	if(!factory)
+	{
+		[self showLegacyPauseMenu];
+		return;
+	}
+	g_virtualMachine->Pause();
+
+	NSMutableArray<NSNumber*>* occupied = [NSMutableArray array];
+	for(uint32 slot = 0; slot < 10; slot++)
+	{
+		std::error_code errorCode;
+		if(fs::exists(g_virtualMachine->GenerateStatePath(slot), errorCode))
+		{
+			[occupied addObject:@(slot)];
+		}
+	}
+
+	NSString* title = [[self.bootablePath lastPathComponent] stringByDeletingPathExtension];
+	for(PlayGame* game in [PlayBridge games])
+	{
+		if([game.path isEqualToString:self.bootablePath])
+		{
+			title = game.title;
+			break;
+		}
+	}
+
+	__weak EmulatorViewController* weakSelf = self;
+	UIViewController* menu = factory(title, occupied, ^(PlayPauseAction action, NSInteger slot) {
+	  EmulatorViewController* strongSelf = weakSelf;
+	  if(!strongSelf) return;
+	  [strongSelf dismissViewControllerAnimated:YES
+	                                 completion:^{
+		                                 [strongSelf handlePauseAction:action slot:slot];
+	                                 }];
+	});
+	[self presentViewController:menu animated:YES completion:nil];
+}
+
+- (void)handlePauseAction:(PlayPauseAction)action slot:(NSInteger)slot
+{
+	// Settings may have changed while the menu was open.
+	[self setupSoundHandler];
+	[self updateOnScreenWidgets];
+	if(auto gsHandler = g_virtualMachine->GetGSHandler())
+	{
+		gsHandler->NotifyPreferencesChanged();
+	}
+
+	switch(action)
+	{
+	case PlayPauseActionSaveState:
+		[self saveStateUsingPosition:static_cast<uint32_t>(slot)];
+		[self showBanner:[NSString stringWithFormat:@"Estado salvo no slot %ld", (long)slot + 1]];
+		g_virtualMachine->Resume();
+		break;
+	case PlayPauseActionLoadState:
+		[self loadStateUsingPosition:static_cast<uint32_t>(slot)];
+		[self showBanner:[NSString stringWithFormat:@"Slot %ld carregado", (long)slot + 1]];
+		g_virtualMachine->Resume();
+		break;
+	case PlayPauseActionReset:
+		[self bootGame];
+		break;
+	case PlayPauseActionExit:
+		[self onExitButtonClick];
+		break;
+	case PlayPauseActionResume:
+	default:
+		g_virtualMachine->Resume();
+		break;
+	}
+}
+
+- (void)showBanner:(NSString*)text
+{
+	UILabel* label = [[UILabel alloc] init];
+	label.text = [NSString stringWithFormat:@"  %@  ", text];
+	label.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+	label.textColor = [UIColor whiteColor];
+	label.backgroundColor = [UIColor colorWithWhite:0.08 alpha:0.85];
+	label.layer.cornerRadius = 16;
+	label.layer.masksToBounds = YES;
+	label.textAlignment = NSTextAlignmentCenter;
+	[label sizeToFit];
+	CGRect frame = label.frame;
+	frame.size.height = 34;
+	frame.size.width += 16;
+	frame.origin.x = (self.view.bounds.size.width - frame.size.width) / 2;
+	frame.origin.y = self.view.safeAreaInsets.top + 12;
+	label.frame = frame;
+	label.alpha = 0;
+	[self.view addSubview:label];
+	[UIView animateWithDuration:0.25
+	    animations:^{
+		  label.alpha = 1;
+	    }
+	    completion:^(BOOL) {
+		  [UIView animateWithDuration:0.4
+		                        delay:2.0
+		                      options:0
+		                   animations:^{
+			                 label.alpha = 0;
+		                   }
+		                   completion:^(BOOL) {
+			                 [label removeFromSuperview];
+		                   }];
+	    }];
+}
+
+- (void)showLegacyPauseMenu
+{
+
 	UIAlertControllerStyle style = UIAlertControllerStyleAlert;
 	if([UIDevice currentDevice].userInterfaceIdiom == UIUserInterfaceIdiomPhone)
 	{

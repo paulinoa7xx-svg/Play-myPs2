@@ -11,6 +11,7 @@
 @property(nonatomic) GCController* gController __attribute__((weak_import));
 @property(nonatomic, strong) id connectObserver;
 @property(nonatomic, strong) id disconnectObserver;
+@property(nonatomic, strong) id currentObserver;
 
 @property VirtualPadView* virtualPadView;
 @property NSString* bootablePath;

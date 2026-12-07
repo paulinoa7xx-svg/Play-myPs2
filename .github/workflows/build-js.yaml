@@ -1,6 +1,6 @@
 name: Build JavaScript
 
-on: [push, pull_request]
+on: [workflow_dispatch]
 jobs:
   build_js:
     runs-on: ubuntu-latest
